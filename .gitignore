@@ -1,0 +1,31 @@
+# Build Rust/Tauri
+src-tauri/target/
+target/
+dist/
+*.exe
+*.dll
+*.msi
+
+# Build Android
+android/out/
+*.apk
+*.aab
+
+# Kunci & rahasia: JANGAN di-commit
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+.env
+.env.*
+google.json
+github.json
+klepi-data.json
+
+# Editor & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+node_modules/

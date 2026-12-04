@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#E7F2DF</color>
+    <color name="icon_bg">#E7F2DF</color>
+    <style name="Klepi" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">#FFFDF7</item>
+        <item name="android:colorAccent">#3F9A5A</item>
+        <item name="android:colorPrimary">#3F9A5A</item>
+    </style>
+</resources>

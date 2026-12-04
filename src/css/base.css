@@ -1,0 +1,114 @@
+@font-face { font-family: 'Fredoka'; src: url('../fonts/fredoka.woff2') format('woff2'); font-weight: 300 700; font-display: block; }
+@font-face { font-family: 'Nunito'; src: url('../fonts/nunito.woff2') format('woff2'); font-weight: 200 1000; font-display: block;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Nunito'; src: url('../fonts/nunito-ext.woff2') format('woff2'); font-weight: 200 1000; font-display: block;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF; }
+
+/* Palet "jajan pasar" */
+:root {
+  --bg: #E7F2DF;          /* daun pisang muda */
+  --sheet: #FFFDF7;       /* santan */
+  --sheet-2: #F4F9EF;
+  --ink: #1E3D2B;         /* daun tua */
+  --muted: #5F7A68;
+  --line: #D4E5CB;
+  --pandan: #3F9A5A;
+  --pandan-soft: #D3EBCB;
+  --gula: #8A4B2A;        /* gula merah */
+  --gula-soft: #F5E4D5;
+  --lapis: #E86F8F;       /* kue lapis */
+  --lapis-soft: #FCE1E8;
+  --pisang: #E9B22A;
+  --pisang-soft: #FBF0CC;
+  --shadow: 0 1px 0 #fff inset, 0 6px 18px -10px rgba(30, 61, 43, .35);
+  --bg-2: #DCEBD3; --on-accent: #fff; --tint-a: .18;
+  --glow: none; --klepi-glow: none;
+  --font-display: 'Fredoka', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Nunito', 'Segoe UI', system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131A2C; --bg-2: #0F1524;     /* langit malam pasar */
+    --sheet: #1D253D; --sheet-2: #262F4C;   /* lapak di bawah lampu */
+    --ink: #F3F1FF; --muted: #A4ADCC; --line: #333E63;
+    --pandan: #7BDB93; --pandan-soft: rgba(123, 219, 147, .16);
+    --gula: #F2A877; --gula-soft: rgba(242, 168, 119, .16);
+    --lapis: #FF9BB6; --lapis-soft: rgba(255, 155, 182, .16);
+    --pisang: #FFD36B; --pisang-soft: rgba(255, 211, 107, .14);
+    --on-accent: #0E1A14; --tint-a: .28;
+    --glow: radial-gradient(900px 420px at 78% -8%, rgba(255, 211, 107, .09), transparent 70%), radial-gradient(700px 380px at 0% 105%, rgba(123, 219, 147, .06), transparent 70%);
+    --klepi-glow: drop-shadow(0 0 16px rgba(123, 219, 147, .28));
+    --shadow: 0 0 0 1px rgba(255, 255, 255, .05), 0 10px 24px -14px rgba(0, 0, 0, .8);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+    --bg: #131A2C; --bg-2: #0F1524;     /* langit malam pasar */
+    --sheet: #1D253D; --sheet-2: #262F4C;   /* lapak di bawah lampu */
+    --ink: #F3F1FF; --muted: #A4ADCC; --line: #333E63;
+    --pandan: #7BDB93; --pandan-soft: rgba(123, 219, 147, .16);
+    --gula: #F2A877; --gula-soft: rgba(242, 168, 119, .16);
+    --lapis: #FF9BB6; --lapis-soft: rgba(255, 155, 182, .16);
+    --pisang: #FFD36B; --pisang-soft: rgba(255, 211, 107, .14);
+    --on-accent: #0E1A14; --tint-a: .28;
+    --glow: radial-gradient(900px 420px at 78% -8%, rgba(255, 211, 107, .09), transparent 70%), radial-gradient(700px 380px at 0% 105%, rgba(123, 219, 147, .06), transparent 70%);
+    --klepi-glow: drop-shadow(0 0 16px rgba(123, 219, 147, .28));
+    --shadow: 0 0 0 1px rgba(255, 255, 255, .05), 0 10px 24px -14px rgba(0, 0, 0, .8);
+    color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font-family: var(--font-body); color: var(--ink); background: var(--glow), var(--bg); background-attachment: fixed; font-size: 15px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased; user-select: none; }
+input, textarea, select, button { font: inherit; color: inherit; }
+input, textarea { user-select: text; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; margin: 0; line-height: 1.2; letter-spacing: .005em; }
+:focus-visible { outline: 2.5px solid var(--pandan); outline-offset: 2px; border-radius: 10px; }
+button { cursor: pointer; }
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+
+/* Tombol */
+.btn { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 8px 16px;
+  background: var(--pandan); color: var(--on-accent); font-weight: 700; transition: transform .12s, filter .12s; }
+.btn:hover { filter: brightness(1.06); }
+.btn:active { transform: scale(.96); }
+.btn.ghost { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
+.btn.soft { background: var(--pandan-soft); color: var(--ink); }
+.btn.danger { background: var(--lapis-soft); color: var(--lapis); }
+.icon-btn { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 0;
+  background: transparent; color: var(--muted); }
+.icon-btn:hover { background: var(--pandan-soft); color: var(--ink); }
+
+/* Checkbox klepon: lingkaran kosong yang jadi klepon kecil saat dicentang */
+.kcheck { position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--pandan);
+  background: transparent; padding: 0; display: grid; place-items: center; transition: background .18s, transform .18s; }
+.kcheck::after { content: ''; width: 10px; height: 5px; border-radius: 4px 4px 1px 1px; background: #FFFDF7; opacity: 0;
+  transform: translateY(-4px) scale(.6); transition: .18s; }
+.kcheck.on { background: radial-gradient(circle at 35% 35%, #8FD69C, #3F9A5A 70%); border-color: transparent; }
+.kcheck.on::after { opacity: 1; transform: translateY(-4px) scale(1); }
+.kcheck:hover { transform: scale(1.08); }
+.kcheck.pop { animation: pop .35s ease; }
+@keyframes pop { 40% { transform: scale(1.28); } 100% { transform: scale(1); } }
+.flake { position: fixed; width: 5px; height: 3px; border-radius: 2px; background: #FFFDF7; pointer-events: none; z-index: 99;
+  box-shadow: 0 0 0 1px rgba(63, 154, 90, .25); animation: flake .6s ease-out forwards; }
+@keyframes flake { to { transform: translate(var(--dx), var(--dy)) rotate(var(--r)); opacity: 0; } }
+
+.prio { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.prio-0 { background: var(--line); } .prio-1 { background: var(--pisang); } .prio-2 { background: var(--lapis); }
+.tag { font-size: 12px; font-weight: 700; color: var(--muted); background: var(--sheet-2); padding: 1px 9px; border-radius: 999px; }
+.tag.late { color: var(--lapis); background: var(--lapis-soft); }
+.tag.today { color: var(--pandan); background: var(--pandan-soft); }
+
+/* Progres: tabung berisi gula merah cair */
+.bar { height: 12px; border-radius: 999px; background: var(--gula-soft); overflow: hidden; }
+.bar > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #B06A3F, var(--gula));
+  transition: width .5s cubic-bezier(.3, 1.4, .5, 1); position: relative; }
+.bar > i::after { content: ''; position: absolute; right: 3px; top: 3px; width: 4px; height: 4px; border-radius: 50%; background: rgba(255,255,255,.55); }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+.klepi .kp-body { filter: var(--klepi-glow); }
+.wbody .klepi .kp-body { filter: none; }

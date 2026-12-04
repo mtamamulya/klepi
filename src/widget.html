@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Klepi widget</title>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/widget.css">
+</head>
+<body class="wbody">
+  <div class="w" id="w">
+    <header class="wh" data-tauri-drag-region>
+      <span id="wKlepi" data-tauri-drag-region></span>
+      <h1 id="wTitle" data-tauri-drag-region></h1>
+      <button class="icon-btn" id="wPin" aria-label="Selalu di atas"></button>
+      <button class="icon-btn" id="wOpen" aria-label="Buka Klepi"></button>
+      <button class="icon-btn" id="wClose" aria-label="Tutup widget"></button>
+    </header>
+    <div class="wbody-in" id="wBody"></div>
+  </div>
+  <script type="module" src="js/widget.js"></script>
+</body>
+</html>

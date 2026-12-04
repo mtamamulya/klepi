@@ -1,0 +1,120 @@
+/* Klepi versi HP: satu kolom, menu di bawah, target sentuh besar. Hanya aktif kalau html.mobile. */
+html.mobile { -webkit-tap-highlight-color: transparent; }
+html.mobile body { overscroll-behavior: none; }
+html.mobile * { -webkit-user-select: none; user-select: none; }
+html.mobile input, html.mobile textarea, html.mobile .dr-desc, html.mobile [contenteditable] { -webkit-user-select: text; user-select: text; }
+html.mobile input, html.mobile select, html.mobile textarea { font-size: 16px; }
+
+/* ---------- kerangka: konten penuh + tab bar bawah ---------- */
+.mobile .shell { display: block; height: 100vh; height: 100dvh; }
+.mobile main { height: 100%; padding: 16px 14px calc(92px + env(safe-area-inset-bottom)); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.mobile .side { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); gap: 0;
+  flex-direction: row; background: var(--sheet); border-right: 0; border-top: 1.5px dashed var(--line); box-shadow: 0 -8px 24px -18px rgba(0,0,0,.35); }
+.mobile .brand, .mobile .side-foot { display: none; }
+.mobile #nav { flex-direction: row; width: 100%; gap: 2px; }
+.mobile #nav button { flex: 1; flex-direction: column; justify-content: center; gap: 2px; padding: 6px 2px 4px; border-radius: 16px; font-size: 11.5px; min-height: 56px; }
+.mobile #nav button .lbl { display: block !important; line-height: 1.1; }
+.mobile #nav button:hover { background: transparent; }
+.mobile #nav button[aria-current="page"] { background: transparent; box-shadow: none; color: var(--pandan); }
+.mobile #nav button .ic { padding: 3px 16px; box-sizing: content-box; border-radius: 999px; transition: background .2s; }
+.mobile #nav button[aria-current="page"] .ic { background: var(--pandan-soft); }
+.mobile #nav .count { position: absolute; top: 2px; right: calc(50% - 26px); margin: 0; font-size: 10.5px; padding: 0 6px; background: var(--lapis); color: #fff; }
+
+/* Lembar "Lainnya" */
+#moreSheet { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
+#moreSheet .ms-back { position: absolute; inset: 0; background: rgba(17, 33, 26, .35); opacity: 0; transition: opacity .2s; }
+#moreSheet .ms-card { position: absolute; left: 0; right: 0; bottom: 0; background: var(--sheet); border-radius: 28px 28px 0 0; padding: 10px 16px calc(84px + env(safe-area-inset-bottom));
+  transform: translateY(105%); transition: transform .28s cubic-bezier(.3, 1.2, .5, 1); box-shadow: 0 -20px 40px -20px rgba(0,0,0,.4); }
+#moreSheet.open { pointer-events: auto; }
+#moreSheet.open .ms-back { opacity: 1; }
+#moreSheet.open .ms-card { transform: none; }
+.ms-grip { display: block; width: 40px; height: 4px; border-radius: 4px; background: var(--line); margin: 0 auto 14px; }
+.ms-search { width: 100%; display: flex; align-items: center; gap: 10px; border: 1.5px solid var(--line); background: var(--sheet-2); color: var(--muted);
+  border-radius: 16px; padding: 12px 14px; font-weight: 700; margin-bottom: 14px; text-align: left; }
+.ms-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.ms-grid button { display: grid; justify-items: center; gap: 6px; border: 0; background: var(--sheet-2); border-radius: 18px; padding: 14px 4px; font-weight: 700; font-size: 13px; color: var(--ink); }
+.ms-grid button .ic { color: var(--pandan); }
+.ms-grid button[aria-current="page"] { background: var(--pandan-soft); }
+
+/* ---------- tipografi & kartu ---------- */
+.mobile .page-head { gap: 10px; margin-bottom: 14px; }
+.mobile .page-head h1 { font-size: 26px; }
+.mobile .hero { grid-template-columns: auto 1fr; gap: 4px 12px; margin-bottom: 16px; }
+.mobile .hero h1, .mobile .hero.compact h1 { font-size: 24px; }
+.mobile .bubble { grid-column: 1 / -1; font-size: 14.5px; padding: 10px 14px; margin-top: 4px; }
+.mobile .hero-stats { grid-column: 1 / -1; }
+.mobile .sheet { border-radius: 22px; padding: 14px 14px; }
+.mobile h2 { font-size: 17.5px; }
+.mobile .grid-2, .mobile .home-grid, .mobile .rk-bottom { grid-template-columns: minmax(0, 1fr) !important; gap: 14px; margin-bottom: 14px; }
+.mobile .home-left { gap: 14px; }
+.mobile .goal-cards { grid-template-columns: 1fr; gap: 12px; }
+.mobile .missing { padding: 12px 14px; border-radius: 20px; margin-bottom: 14px; }
+.mobile .missing ul { grid-template-columns: 1fr; }
+
+/* ---------- daftar tugas: aksi selalu terlihat, target sentuh besar ---------- */
+.mobile .trow { padding: 10px 4px; gap: 10px; }
+.mobile .trow .acts { opacity: 1; }
+.mobile .trow:hover { background: transparent; }
+.mobile .tlist.capped { max-height: 380px; }
+.mobile .quick { flex-wrap: wrap; }
+.mobile .quick input { flex: 1 1 100%; padding-top: 11px; padding-bottom: 11px; }
+.mobile .who-row { gap: 8px; }
+.mobile .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.mobile .seg::-webkit-scrollbar { display: none; }
+.mobile .seg button { white-space: nowrap; padding: 7px 12px; }
+.mobile .btn { min-height: 40px; }
+
+/* kalender kecil */
+.mobile .mc-c { min-height: 44px; }
+.mobile .mc-c span { width: 30px; height: 30px; font-size: 14px; }
+
+/* ---------- rekap & dompet ---------- */
+.mobile .facts { grid-template-columns: repeat(2, 1fr); }
+.mobile .bars { gap: 6px; height: 160px; }
+.mobile .hbar { grid-template-columns: 84px 1fr 26px; }
+.mobile .mcrow { grid-template-columns: 24px 1fr 76px; }
+.mobile .mcrow .bar, .mobile .mcrow small { display: none; }
+.mobile .monthnav b { min-width: 110px; }
+
+/* ---------- fokus ---------- */
+.mobile .ring { width: min(280px, 76vw); height: min(280px, 76vw); }
+.mobile .ring svg.track { width: 100%; height: 100%; }
+.mobile .ftask select { min-width: 0; max-width: 100%; width: 100%; }
+
+/* ---------- pengaturan ---------- */
+.mobile .set { gap: 14px; }
+.mobile .set section { padding: 14px 16px; border-radius: 22px; }
+.mobile .srow { flex-wrap: wrap; gap: 10px; }
+.mobile .srow > div { flex: 1 1 60%; min-width: 0; }
+.mobile .srow textarea.field { width: 100%; margin-top: 8px; }
+.mobile .gform { display: grid; gap: 10px; }
+.mobile .gform .field { width: 100%; }
+
+/* ---------- dialog jadi lembar bawah ---------- */
+.mobile dialog { width: 100vw; max-width: 100vw; max-height: 92vh; margin: auto 0 0 0; border-radius: 26px 26px 0 0; overflow-y: auto; }
+.mobile dialog[open] { animation: sheetup .26s cubic-bezier(.3, 1.2, .5, 1); }
+@keyframes sheetup { from { transform: translateY(40px); opacity: 0; } }
+.mobile #dlgForm { padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); }
+.mobile #dlgForm .three { grid-template-columns: 1fr 1fr; }
+.mobile #drawer { width: 100vw; height: 92vh; max-height: 92vh; margin: auto 0 0 0; border-radius: 26px 26px 0 0; }
+.mobile #drawer[open] { animation: sheetup .26s cubic-bezier(.3, 1.2, .5, 1); }
+.mobile .dr { padding: 18px 16px 22px; gap: 14px; }
+.mobile #search { margin: 0 auto auto; width: 100vw; max-width: 100vw; border-radius: 0 0 26px 26px; max-height: 80vh; }
+.mobile #toast { bottom: calc(92px + env(safe-area-inset-bottom)); max-width: 88vw; text-align: center; }
+.mobile kbd { display: none; }
+
+/* ---------- perbaikan setelah uji tampilan ---------- */
+.mobile .trow { flex-wrap: wrap; row-gap: 2px; }
+.mobile .trow .tt { flex: 1 1 0; min-width: 0; }
+.mobile .trow .meta { order: 5; flex: 1 1 100%; max-width: none; justify-content: flex-start; padding-left: 68px; }
+.mobile .trow .meta:empty { display: none; }
+.mobile .subs { padding-left: 68px; }
+.mobile .quick input { flex: 1 1 0; min-width: 0; }
+.mobile .quick .qprev { flex-basis: 100%; }
+.mobile .weekscroll { overflow-x: auto; margin: 0 -14px; padding: 0 14px 8px; overscroll-behavior-x: contain; }
+.mobile .week { min-width: 680px; }
+.mobile .hscroll { overflow-x: auto; margin: 0 -14px; padding: 0 14px; }
+.mobile .htable { min-width: 560px; }
+.mobile .sample-note { flex-wrap: wrap; }
+.mobile .sample-note span { flex: 1 1 60%; }
+.mobile .week .hours, .mobile .week > .wh:first-child { position: sticky; left: 0; z-index: 3; background: var(--sheet); }
