@@ -80,6 +80,18 @@ Klepi tidak membawa kunci Google bawaan. Setiap pengguna membuat **OAuth Client 
 Google Cloud Console, lalu menempel Client ID dan Client secret-nya di **Pengaturan → Google**. Langkah lengkapnya
 ditampilkan di aplikasi. Bisa juga memakai tautan iCal tanpa login.
 
+### Sinkron HP ↔ laptop (opsional, sejak 1.5.0)
+
+Kalau akun Google yang sama dihubungkan di aplikasi Windows dan Android, data Klepi (tugas, jadwal, target,
+kebiasaan, Dompet, pengaturan) otomatis disamakan lewat folder tersembunyi Klepi di Google Drive
+(`appDataFolder`, scope `drive.appdata`: Klepi hanya bisa melihat file miliknya sendiri). Aktifkan
+**Google Drive API** di proyek Google Cloud yang sama. Sinkron berjalan saat aplikasi dibuka, beberapa detik
+setelah ada perubahan, dan tiap 3 menit. Penggabungan dilakukan per item (yang terakhir diubah menang, item yang
+dihapus tidak muncul lagi), jadi mengedit di dua perangkat sekaligus tidak saling menimpa seluruh data.
+Agenda Google Calendar/iCal tidak ikut disinkron (tiap perangkat mengambilnya sendiri); untuk tugas Classroom,
+hanya catatan, subtugas, prioritas, dan centang milikmu yang dibawa. Logikanya ada di `src/js/store.js`;
+pengangkutnya di `src-tauri/src/google.rs` (`cloud_pull`/`cloud_push`) dan `android/web/js/bridge.js`.
+
 ## Build sendiri
 
 Prasyarat (Windows): [Rust](https://rustup.rs) dan Microsoft C++ Build Tools (dipasang otomatis oleh rustup-init).

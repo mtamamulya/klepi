@@ -390,6 +390,21 @@ fn google_set_account(app: AppHandle, acct_id: String, calendar: bool, classroom
 }
 
 #[tauri::command]
+async fn cloud_pull(app: AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || google::cloud_pull(&app)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cloud_push(app: AppHandle, json: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || google::cloud_push(&app, json)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cloud_set_account(app: AppHandle, acct_id: String) {
+    google::cloud_set_account(&app, acct_id);
+}
+
+#[tauri::command]
 fn google_set_ics(app: AppHandle, ics: Vec<String>) {
     google::set_ics(&app, ics);
 }
@@ -524,6 +539,9 @@ fn main() {
             google_disconnect,
             google_set_account,
             google_set_ics,
+            cloud_pull,
+            cloud_push,
+            cloud_set_account,
             open_url
         ])
         .setup(|app| {
@@ -532,6 +550,8 @@ fn main() {
                 conf: std::sync::Mutex::new(google::load_conf(&handle)),
                 busy: std::sync::Mutex::new(()),
                 access: std::sync::Mutex::new(HashMap::new()),
+                drive_file: std::sync::Mutex::new(HashMap::new()),
+                cloud_busy: std::sync::Mutex::new(()),
             });
             let st = app.state::<AppState>();
 
