@@ -893,6 +893,7 @@ function renderSettings() {
       ${WIDGETS.map(([k, l, d]) => `<div class="srow"><div><b>${l}</b><span class="sub">${d}</span></div>${sw('widget', !!widgetState[k]?.open, `data-k="${k}"`)}</div>`).join('')}
       <p class="sub" style="margin:8px 0 0">Geser widget lewat bagian atasnya. Ikon pin membuatnya selalu di atas jendela lain; tanpa pin, widget menempel di desktop.</p>
     </section>`}
+    ${cloudSection()}
     ${googleSection()}
     <section><h2>${icon('bell')}Pengingat & startup</h2>
       <div class="srow"><div><b>Ingatkan sebelum agenda</b><span class="sub">Untuk agenda dan tugas yang punya jam. Tetap jalan walau ${MOBILE ? 'aplikasi ditutup' : 'jendela utama ditutup'}</span></div>
@@ -909,8 +910,39 @@ function renderSettings() {
         <label class="btn ghost">Impor<input type="file" accept=".json,application/json" data-act="import" hidden></label></div>
       ${S.hasSamples() ? `<div class="srow"><div><b>Hapus isian contoh</b></div><button class="btn danger" data-act="clear-samples">Hapus contoh</button></div>` : ''}
     </section>
-    <p class="sub" style="display:flex;align-items:center;gap:10px">${klepiMini('happy', 28)} Klepi ${MOBILE ? '1.4.1 untuk HP. Data tersimpan di HP-mu sendiri' : '1.4.1. Data tersimpan di komputermu sendiri'}, tidak dikirim ke mana pun.</p>
+    <p class="sub" style="display:flex;align-items:center;gap:10px">${klepiMini('happy', 28)} Klepi ${MOBILE ? '1.5.0 untuk HP. Data tersimpan di HP-mu sendiri' : '1.5.0. Data tersimpan di komputermu sendiri'}${gstat?.cloud?.enabled ? ', dengan salinan di Google Drive-mu untuk sinkron' : ', tidak dikirim ke mana pun'}.</p>
   </div>`;
+}
+
+const DRIVE_API = 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
+let cloudBusyUI = false;
+function cloudSection() {
+  if (!S.isApp) return '';
+  const g = gstat;
+  if (!g) return '';
+  const cl = g.cloud || { enabled: false, choices: [] };
+  const other = MOBILE ? 'laptop' : 'HP';
+  const head = `<section><h2>${icon('repeat')}Sinkron dengan ${other}</h2>`;
+  if (!g.accounts.length) {
+    return `${head}<p class="sub" style="margin-top:0">Tugas, jadwal, target, kebiasaan, dan Dompet bisa sama persis di HP dan laptop. Caranya: hubungkan akun Google di bagian bawah, di HP dan di laptop dengan akun yang sama. Setelah itu Klepi menyinkronkan sendiri.</p></section>`;
+  }
+  if (!cl.enabled) {
+    return `${head}<p class="sub" style="margin-top:0">Satu langkah lagi supaya data di HP dan laptop selalu sama:</p>
+      <ol class="cloud-steps">
+        <li>Aktifkan <b>Google Drive API</b> di proyek Google Cloud Klepi. <button class="btn soft small" data-open="${DRIVE_API}">Buka halaman Drive API</button></li>
+        <li>Login ulang dengan akun yang sama supaya Klepi boleh menyimpan data di folder tersembunyinya di Drive. <button class="btn small" data-act="g-connect" ${gbusy ? 'disabled' : ''}>${gbusy === 'connect' ? 'Menunggu login...' : 'Login ulang'}</button></li>
+      </ol>
+      <p class="sub">Lakukan juga di ${other}, pakai akun Google yang sama. Klepi hanya bisa melihat filenya sendiri, bukan isi Drive-mu yang lain.</p>
+      ${cl.error ? `<p class="gerr">${esc(cl.error)}</p>` : ''}</section>`;
+  }
+  const when = cl.last ? `Terakhir sinkron ${esc(cl.last.slice(0, 10) === today() ? cl.last.slice(11) : cl.last)}.` : 'Belum pernah sinkron.';
+  return `${head}
+    <div class="srow"><div><b>Aktif lewat ${esc(cl.email || 'akun Google')}</b><span class="sub">${when} Otomatis saat dibuka, saat ada perubahan, dan tiap beberapa menit. Di ${other} pakai akun yang sama.</span></div>
+      <button class="btn soft small" data-act="cloud-sync" ${cloudBusyUI ? 'disabled' : ''}>${cloudBusyUI ? 'Menyinkronkan...' : 'Sinkronkan sekarang'}</button></div>
+    ${cl.choices.length > 1 ? `<div class="srow"><div><b>Akun untuk sinkron</b><span class="sub">Harus sama di HP dan laptop</span></div>
+      <select class="field" data-act="cloud-acct">${cl.choices.map((a) => `<option value="${a.id}" ${a.id === cl.acct ? 'selected' : ''}>${esc(a.email || 'Akun Google')}</option>`).join('')}</select></div>` : ''}
+    ${cl.error ? `<p class="gerr">${esc(cl.error)}${/Drive API/.test(cl.error) ? ` <button class="btn soft small" data-open="${DRIVE_API}">Aktifkan Drive API</button>` : ''}</p>` : ''}
+  </section>`;
 }
 
 function googleSection() {
@@ -918,7 +950,7 @@ function googleSection() {
   const steps = `<details class="gsteps"${g?.connected ? '' : ' open'}><summary>Cara menyiapkan (sekali saja, sekitar 10 menit)</summary>
     <ol>
       <li>Buka <a href="#" data-open="https://console.cloud.google.com/projectcreate">console.cloud.google.com</a> dengan akun Google yang dipakai untuk Classroom, lalu buat proyek baru bernama <b>Klepi</b>.</li>
-      <li>Aktifkan dua API: <a href="#" data-open="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a> dan <a href="#" data-open="https://console.cloud.google.com/apis/library/classroom.googleapis.com">Google Classroom API</a> (klik <b>Enable</b> di masing-masing).</li>
+      <li>Aktifkan tiga API: <a href="#" data-open="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>, <a href="#" data-open="https://console.cloud.google.com/apis/library/classroom.googleapis.com">Google Classroom API</a>, dan <a href="#" data-open="${DRIVE_API}">Google Drive API</a> (klik <b>Enable</b> di masing-masing). Drive dipakai untuk sinkron HP dan laptop.</li>
       <li>Buka <a href="#" data-open="https://console.cloud.google.com/auth/branding">Google Auth Platform</a>, klik <b>Get started</b>. Isi nama aplikasi Klepi dan email kamu, pilih <b>External</b>, lalu selesaikan.</li>
       <li>Di menu <a href="#" data-open="https://console.cloud.google.com/auth/audience">Audience</a>, klik <b>Publish app</b> lalu konfirmasi. Ini supaya login tidak kedaluwarsa tiap 7 hari.</li>
       <li>Di menu <a href="#" data-open="https://console.cloud.google.com/auth/clients">Clients</a>, klik <b>Create client</b>, pilih jenis <b>Desktop app</b>, beri nama Klepi, lalu <b>Create</b>.</li>
@@ -1271,10 +1303,14 @@ document.addEventListener('click', async (e) => {
       if (!id) { toast('Isi Client ID dulu'); break; }
       if (!sec && !gstat.hasSecret) { toast('Isi Client secret dulu'); break; }
       gbusy = 'connect'; render(); toast('Lanjutkan login di browser, pilih akun yang benar');
-      try { const r = await S.call('google_connect', { clientId: id, clientSecret: sec }); toast(`Tersambung! ${r}`); }
+      try { const r = await S.call('google_connect', { clientId: id, clientSecret: sec }); toast(`Tersambung! ${r}`); S.scheduleCloud(300); }
       catch (err) { toast('Belum tersambung, lihat pesan di Pengaturan'); gstat.lastError = String(err); }
       gbusy = ''; await refreshSystemState(); render(); break;
     }
+    case 'cloud-sync':
+      cloudBusyUI = true; render();
+      { const r = await S.cloudSync(); toast(r.ok ? 'Data HP dan laptop sudah sama' : 'Sinkron belum berhasil, lihat pesan di Pengaturan'); }
+      cloudBusyUI = false; await refreshSystemState(); break;
     case 'g-sync':
       gbusy = 'sync'; render();
       try { toast(`Sinkron selesai: ${await S.call('google_sync')}`); } catch (err) { toast('Sinkron ada masalah'); }
@@ -1341,6 +1377,10 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target;
   if (el.matches('[data-focus-task]')) { timer.taskId = el.value; return; }
+  if (el.dataset.act === 'cloud-acct') {
+    S.call('cloud_set_account', { acctId: el.value }).then(async () => { await refreshSystemState(); await S.cloudSync(); await refreshSystemState(); toast('Akun sinkron diganti'); });
+    return;
+  }
   if (el.dataset.set) {
     const k = el.dataset.set;
     S.data.settings[k] = el.type === 'number' || k === 'notifyBefore' ? Math.max(0, +el.value || 0) : el.value.trim();
@@ -1385,6 +1425,7 @@ window.__klepiRerender = () => { if (!document.querySelector('dialog[open]')) re
   render();
   refreshSystemState();
   S.onExternalChange(() => { if (!dlg.open) render(); });
+  S.startCloud(() => { if (!dlg.open) render(); }, () => { if (page === 'settings') refreshSystemState(); });
   if (S.isApp) { window.__TAURI__.event.listen('widgets-changed', refreshSystemState); window.__TAURI__.event.listen('google-changed', refreshSystemState); }
   // segarkan tiap menit (jam, garis "sekarang", mood). Tidak ada polling lain.
   setInterval(() => { if (!dlg.open && page !== 'focus' && !document.hidden) render(); }, 60_000);

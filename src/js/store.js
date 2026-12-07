@@ -73,13 +73,17 @@ export async function load() {
   try { txt = isApp ? await invoke('load_data') : localStorage.getItem(LS_KEY); } catch (e) { console.error(e); }
   try { data = txt ? migrate(JSON.parse(txt)) : seed(); } catch { data = seed(); }
   if (!txt) flush();
+  resetSigs();
   return data;
 }
 
 let timer = null;
 export function save() { clearTimeout(timer); timer = setTimeout(flush, 200); }
-export async function flush() {
-  clearTimeout(timer);
+/** Tulis ke disk. `quiet` = dari sinkron sendiri, jangan jadwalkan sinkron lagi. */
+export async function flush(quiet = false) {
+  clearTimeout(timer); timer = null;
+  const changed = stamp();
+  if (changed && quiet !== true) scheduleCloud();
   const json = JSON.stringify(data);
   try {
     if (isApp) await invoke('save_data', { json, source: winLabel });
@@ -93,6 +97,8 @@ export function onExternalChange(cb) {
     T.event.listen('data-changed', async (e) => {
       if (e.payload === winLabel) return;
       data = migrate(JSON.parse(await invoke('load_data')));
+      // Ditulis oleh sinkron Google (Rust/bridge): beri cap pada yang berubah. Dari jendela lain: sudah dicap di sana.
+      if (e.payload === 'google') { if (stamp()) save(); } else resetSigs();
       cb();
     });
   } else {
@@ -368,4 +374,167 @@ export function splitSemester(list) {
     old.get(s.p)[1].push(t);
   }
   return [now, [...old.values()].sort((a, b) => b[0].p - a[0].p)];
+}
+
+/* =====================================================================
+   Sinkron otomatis HP <-> laptop lewat Google Drive (folder tersembunyi Klepi).
+   Setiap item punya cap waktu `u` (kapan terakhir diubah di perangkat mana pun).
+   Penggabungan per item: yang lebih baru menang, item yang dihapus dicatat di
+   `deleted` supaya tidak muncul lagi. Agenda dari Google/iCal tidak ikut (tiap
+   perangkat mengambilnya sendiri); tugas Classroom hanya membawa bagian milikmu
+   (catatan, subtugas, prioritas, centang).
+   ===================================================================== */
+const COLLS = ['tasks', 'events', 'goals', 'habits', 'money'];
+const OVERLAY = ['priority', 'subtasks', 'notes', 'focus', 'localDone'];
+const TOMB_DAYS = 90;
+const listOf = (d, c) => (c === 'money' ? (d.money ||= { items: [], budget: 0 }).items ||= [] : (d[c] ||= []));
+const isExt = (c, x) => c === 'events' && (x.source === 'google' || x.source === 'ical');
+const isCls = (c, x) => c === 'tasks' && x.source === 'classroom';
+/** JSON dengan kunci terurut, supaya data yang ditulis ulang oleh Rust (kunci diurutkan) tetap dianggap sama. */
+export function canon(v) {
+  if (Array.isArray(v)) return `[${v.map((x) => (x === undefined ? 'null' : canon(x))).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
+  return JSON.stringify(v ?? null);
+}
+function sigOf(c, x) {
+  if (isCls(c, x)) { const o = {}; for (const k of OVERLAY) o[k] = x[k]; o.subtasks ||= []; o.notes ||= ''; o.localDone = !!o.localDone; return canon(o); }
+  const { u, ...r } = x;
+  // samakan dengan hasil migrate() supaya data yang dibaca ulang tidak dianggap berubah
+  if (c === 'tasks') { r.subtasks ||= []; r.repeat ||= 'none'; r.time ||= ''; r.notes ||= ''; }
+  return canon(r);
+}
+let sigs = null; // Map kunci -> {s, u, cls}
+let scalarSig = null;
+const scalars = (d) => ({ settings: canon(d.settings), budget: canon(d.money?.budget ?? 0) });
+
+/** Catat keadaan sekarang sebagai acuan tanpa memberi cap baru. */
+function resetSigs() { sigs = null; scalarSig = null; stamp(); }
+
+/** Beri cap waktu pada item yang berubah sejak acuan terakhir; catat yang terhapus. Mengembalikan jumlah perubahan nyata. */
+export function stamp() {
+  if (!data) return 0;
+  const now = Date.now();
+  const first = !sigs;
+  const next = new Map();
+  let n = 0;
+  data.deleted ||= {}; data.su ||= {};
+  for (const c of COLLS) {
+    for (const x of listOf(data, c)) {
+      if (!x || !x.id || isExt(c, x)) continue;
+      const key = `${c}:${x.id}`;
+      const s = sigOf(c, x);
+      const p = sigs?.get(key);
+      if (first) { x.u ||= 0; }
+      else if (!p) { if (isCls(c, x)) x.u ||= 0; else { x.u = now; n++; } }
+      else if (p.s !== s) { x.u = now; n++; }
+      else if (x.u !== p.u) x.u = p.u; // ditulis ulang tanpa cap (mis. sinkron Classroom): kembalikan
+      next.set(key, { s, u: x.u, cls: isCls(c, x) });
+      if (data.deleted[key]) delete data.deleted[key];
+    }
+  }
+  if (!first) for (const [key, p] of sigs) if (!next.has(key) && !p.cls) { data.deleted[key] = now; n++; }
+  const sc = scalars(data);
+  if (scalarSig) for (const k of Object.keys(sc)) if (sc[k] !== scalarSig[k]) { data.su[k] = now; n++; }
+  scalarSig = sc;
+  sigs = next;
+  return n;
+}
+
+/** Bentuk data yang dikirim ke Drive. */
+function syncView(d) {
+  const pick = (c) => listOf(d, c).filter((x) => x && x.id && !x.sample && !isExt(c, x));
+  return {
+    v: 1, tasks: pick('tasks'), events: pick('events'), goals: pick('goals'), habits: pick('habits'),
+    money: { items: pick('money'), budget: d.money?.budget ?? 0 },
+    settings: d.settings || {}, focusLog: d.focusLog || {}, su: d.su || {}, deleted: d.deleted || {},
+  };
+}
+
+/** Gabungkan data dari Drive (R) ke data lokal (L). L diubah langsung. */
+export function mergeData(L, R) {
+  const del = { ...(L.deleted || {}) };
+  for (const [k, t] of Object.entries(R.deleted || {})) del[k] = Math.max(del[k] || 0, t);
+  const cut = Date.now() - TOMB_DAYS * 864e5;
+  for (const k of Object.keys(del)) if (del[k] < cut) delete del[k];
+  for (const c of COLLS) {
+    const ll = listOf(L, c);
+    const idx = new Map(ll.map((x, i) => [x?.id, i]));
+    for (const r of listOf(R, c)) {
+      if (!r || !r.id || r.sample || isExt(c, r)) continue;
+      const key = `${c}:${r.id}`;
+      const i = idx.get(r.id);
+      const l = i == null ? null : ll[i];
+      const ru = r.u || 0;
+      if (isCls(c, r)) {
+        // tugas kelas: hanya bagian milikmu, dan hanya kalau tugasnya sudah ada di perangkat ini
+        if (l && isCls(c, l) && ru > (l.u || 0)) { for (const k of OVERLAY) { if (k in r) l[k] = r[k]; else delete l[k]; } l.u = ru; }
+        continue;
+      }
+      if (l) { if (ru > (l.u || 0)) ll[i] = r; }
+      else if (!(del[key] >= ru)) { ll.push(r); idx.set(r.id, ll.length - 1); }
+    }
+    const keep = ll.filter((x) => !x || !x.id || isExt(c, x) || isCls(c, x) || !(del[`${c}:${x.id}`] >= (x.u || 0)));
+    if (c === 'money') L.money.items = keep; else L[c] = keep;
+  }
+  L.su ||= {};
+  const rsu = R.su || {};
+  if ((rsu.settings || 0) > (L.su.settings || 0) && R.settings) { L.settings = { ...L.settings, ...R.settings }; L.su.settings = rsu.settings; }
+  if ((rsu.budget || 0) > (L.su.budget || 0) && R.money) { L.money.budget = R.money.budget ?? 0; L.su.budget = rsu.budget; }
+  L.focusLog ||= {};
+  for (const [k, v] of Object.entries(R.focusLog || {})) L.focusLog[k] = Math.max(L.focusLog[k] || 0, Number(v) || 0);
+  L.deleted = del;
+  return L;
+}
+
+/* ---------- penggerak sinkron ---------- */
+let cloudBusy = false, cloudAgain = false, cloudTimer = null, changeCb = null, doneCb = null;
+export let cloudState = { enabled: false };
+export function scheduleCloud(ms = 3000) {
+  if (!isApp) return;
+  clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloudSync().catch(() => {}), ms);
+}
+
+export async function cloudSync() {
+  if (!isApp || !data) return cloudState;
+  if (cloudBusy) { cloudAgain = true; return cloudState; }
+  cloudBusy = true;
+  try {
+    if (timer) await flush(true);
+    const r = await invoke('cloud_pull');
+    if (!r || !r.enabled) { cloudState = { enabled: false }; return cloudState; }
+    let remote = null;
+    try { remote = r.json ? JSON.parse(r.json) : null; } catch { remote = null; }
+    stamp();
+    const before = canon(syncView(data));
+    if (remote && typeof remote === 'object') {
+      const real = (d) => COLLS.some((c) => listOf(d, c).some((x) => x && !x.sample && !isExt(c, x) && !isCls(c, x)));
+      // perangkat baru yang masih berisi contoh: buang contohnya supaya tidak bercampur
+      if (!data.syncedOnce && real(remote)) for (const c of ['tasks', 'events', 'goals', 'habits']) data[c] = data[c].filter((x) => !x.sample);
+      mergeData(data, remote);
+      migrate(data);
+    }
+    const firstTime = !data.syncedOnce;
+    data.syncedOnce = true;
+    const after = canon(syncView(data));
+    if (after !== before || firstTime) { resetSigs(); await flush(true); if (after !== before) changeCb?.(); }
+    if (!remote || after !== canon(syncView(remote))) await invoke('cloud_push', { json: JSON.stringify(syncView(data)) });
+    cloudState = { enabled: true, email: r.email, ok: true };
+  } catch (e) {
+    cloudState = { enabled: true, ok: false, error: String(e) };
+  } finally {
+    cloudBusy = false;
+    try { doneCb?.(cloudState); } catch {}
+    if (cloudAgain) { cloudAgain = false; scheduleCloud(800); }
+  }
+  return cloudState;
+}
+
+/** Jalankan sinkron otomatis: saat dibuka, saat kembali ke aplikasi, dan berkala. Hanya jendela utama. */
+export function startCloud(onChange, onDone) {
+  changeCb = onChange; doneCb = onDone;
+  if (!isApp || winLabel !== 'main') return;
+  scheduleCloud(1200);
+  setInterval(() => scheduleCloud(0), 3 * 60_000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleCloud(600); });
+  window.addEventListener('focus', () => scheduleCloud(600));
 }

@@ -21,7 +21,11 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const SCOPES: &str = "openid email https://www.googleapis.com/auth/calendar.readonly \
 https://www.googleapis.com/auth/classroom.courses.readonly \
-https://www.googleapis.com/auth/classroom.coursework.me.readonly";
+https://www.googleapis.com/auth/classroom.coursework.me.readonly \
+https://www.googleapis.com/auth/drive.appdata";
+
+/// Nama file data di folder tersembunyi Klepi (appDataFolder) di Google Drive.
+const SYNC_FILE: &str = "klepi-sync.json";
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Course {
@@ -47,6 +51,9 @@ pub struct Acct {
     pub excluded: Vec<String>,
     #[serde(default)]
     pub courses: Vec<Course>,
+    /// izin Google Drive (appdata) sudah diberikan saat login
+    #[serde(default)]
+    pub drive: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -70,6 +77,13 @@ pub struct GConf {
     pub last_error: String,
     #[serde(default)]
     pub last_summary: String,
+    /// akun yang dipakai untuk sinkron HP <-> laptop (kosong = otomatis)
+    #[serde(default)]
+    pub sync_acct: String,
+    #[serde(default)]
+    pub cloud_last: String,
+    #[serde(default)]
+    pub cloud_error: String,
 }
 fn yes() -> bool {
     true
@@ -79,6 +93,9 @@ pub struct GState {
     pub conf: Mutex<GConf>,
     pub busy: Mutex<()>,
     pub access: Mutex<HashMap<String, (String, Instant)>>,
+    /// id file sinkron di Drive per akun
+    pub drive_file: Mutex<HashMap<String, String>>,
+    pub cloud_busy: Mutex<()>,
 }
 
 /// Kunci tulis file data, dipakai bersama save_data supaya tidak saling timpa.
@@ -247,6 +264,7 @@ pub fn connect(app: &AppHandle, client_id: String, client_secret: String) -> Res
         .map_err(|e| e.to_string())?;
     let refresh = tok.get("refresh_token").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let access = tok.get("access_token").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let drive = tok.get("scope").and_then(|v| v.as_str()).unwrap_or("").contains("drive.appdata");
     if refresh.is_empty() {
         return Err("Google tidak memberi refresh token. Hapus akses Klepi di myaccount.google.com/permissions lalu coba lagi.".into());
     }
@@ -268,11 +286,12 @@ pub fn connect(app: &AppHandle, client_id: String, client_secret: String) -> Res
         let id = match c.accounts.iter_mut().find(|a| !email.is_empty() && a.email == email) {
             Some(a) => {
                 a.refresh_token = refresh;
+                a.drive = drive;
                 a.id.clone()
             }
             None => {
                 let id = rand_str(6);
-                c.accounts.push(Acct { id: id.clone(), email: email.clone(), refresh_token: refresh, calendar: true, classroom: true, ..Default::default() });
+                c.accounts.push(Acct { id: id.clone(), email: email.clone(), refresh_token: refresh, calendar: true, classroom: true, drive, ..Default::default() });
                 id
             }
         };
@@ -291,6 +310,9 @@ pub fn disconnect(app: &AppHandle, acct_id: &str) {
         let t = c.accounts.iter().find(|a| a.id == acct_id).map(|a| a.refresh_token.clone()).unwrap_or_default();
         c.accounts.retain(|a| a.id != acct_id);
         c.last_error.clear();
+        if c.sync_acct == acct_id {
+            c.sync_acct.clear();
+        }
         save_conf(app, &c);
         t
     };
@@ -925,5 +947,167 @@ pub fn status(app: &AppHandle) -> Value {
     json!({
         "connected": !c.accounts.is_empty(), "accounts": accounts, "clientId": c.client_id, "hasSecret": !c.client_secret.is_empty(),
         "ics": c.ics, "lastSync": c.last_sync, "lastError": c.last_error, "lastSummary": c.last_summary,
+        "cloud": cloud_status(&c),
     })
 }
+
+/* ---------------- sinkron data HP <-> laptop lewat Google Drive (appDataFolder) ----------------
+   Rust hanya mengangkut file; penggabungan per item dilakukan di store.js supaya sama persis
+   dengan versi HP (bridge.js). */
+
+fn sync_account(c: &GConf) -> Option<Acct> {
+    if !c.sync_acct.is_empty() {
+        if let Some(a) = c.accounts.iter().find(|a| a.id == c.sync_acct && a.drive) {
+            return Some(a.clone());
+        }
+    }
+    c.accounts.iter().find(|a| a.drive).cloned()
+}
+
+fn cloud_status(c: &GConf) -> Value {
+    let a = sync_account(c);
+    json!({
+        "enabled": a.is_some(),
+        "acct": a.as_ref().map(|a| a.id.clone()).unwrap_or_default(),
+        "email": a.as_ref().map(|a| a.email.clone()).unwrap_or_default(),
+        "choices": c.accounts.iter().filter(|a| a.drive).map(|a| json!({"id": a.id, "email": a.email})).collect::<Vec<_>>(),
+        "last": c.cloud_last, "error": c.cloud_error,
+    })
+}
+
+fn drive_err(m: String) -> String {
+    if m.contains("has not been used") || m.contains("is disabled") || m.contains("SERVICE_DISABLED") {
+        "Google Drive API belum diaktifkan di proyek Google Cloud kamu. Aktifkan dulu (tombol di bawah), tunggu 1 menit, lalu coba lagi.".into()
+    } else if m.contains("insufficient") || m.contains("PERMISSION_DENIED") {
+        format!("Izin Google Drive belum diberikan. Login ulang akunnya dan centang semua izin. ({m})")
+    } else {
+        m
+    }
+}
+
+fn cloud_note(app: &AppHandle, ok: bool, err: &str) {
+    let gs = app.state::<GState>();
+    let mut c = gs.conf.lock().unwrap();
+    if ok {
+        c.cloud_last = Local::now().format("%Y-%m-%d %H:%M").to_string();
+        c.cloud_error.clear();
+    } else {
+        c.cloud_error = err.to_string();
+    }
+    save_conf(app, &c);
+}
+
+fn find_sync_file(token: &str) -> Result<Option<String>, String> {
+    let q = format!("name = '{SYNC_FILE}' and trashed = false");
+    let v = get(
+        token,
+        "https://www.googleapis.com/drive/v3/files",
+        &[("spaces", "appDataFolder"), ("q", q.as_str()), ("fields", "files(id)"), ("orderBy", "modifiedTime desc"), ("pageSize", "10")],
+    )?;
+    Ok(v.pointer("/files/0/id").and_then(|x| x.as_str()).map(String::from))
+}
+
+fn with_cloud<T>(app: &AppHandle, f: impl FnOnce(&Acct, &str) -> Result<T, String>) -> Result<Option<T>, String> {
+    let c = app.state::<GState>().conf.lock().unwrap().clone();
+    let Some(a) = sync_account(&c) else { return Ok(None) };
+    let r = access_token(app, &a).and_then(|t| f(&a, &t)).map_err(drive_err);
+    if let Err(e) = &r {
+        cloud_note(app, false, e);
+    }
+    r.map(Some)
+}
+
+/// Ambil data sinkron dari Drive: {enabled, email, json (string atau null)}.
+pub fn cloud_pull(app: &AppHandle) -> Result<Value, String> {
+    let gs = app.state::<GState>();
+    let _b = gs.cloud_busy.lock().unwrap();
+    let r = with_cloud(app, |a, t| {
+        let body = match find_sync_file(t)? {
+            Some(id) => {
+                gs.drive_file.lock().unwrap().insert(a.id.clone(), id.clone());
+                let txt = agent()
+                    .get(&format!("https://www.googleapis.com/drive/v3/files/{id}"))
+                    .query("alt", "media")
+                    .set("Authorization", &format!("Bearer {t}"))
+                    .call()
+                    .map_err(http_err)?
+                    .into_string()
+                    .map_err(|e| e.to_string())?;
+                Value::String(txt)
+            }
+            None => {
+                gs.drive_file.lock().unwrap().remove(&a.id);
+                Value::Null
+            }
+        };
+        Ok(json!({"enabled": true, "email": a.email, "json": body}))
+    })?;
+    if r.is_some() {
+        cloud_note(app, true, "");
+    }
+    Ok(r.unwrap_or_else(|| json!({"enabled": false})))
+}
+
+/// Unggah data sinkron (menimpa file di appDataFolder, atau membuatnya kalau belum ada).
+pub fn cloud_push(app: &AppHandle, body: String) -> Result<(), String> {
+    let gs = app.state::<GState>();
+    let _b = gs.cloud_busy.lock().unwrap();
+    let r = with_cloud(app, |a, t| {
+        let cached = gs.drive_file.lock().unwrap().get(&a.id).cloned();
+        let id = match cached {
+            Some(id) => Some(id),
+            None => find_sync_file(t)?,
+        };
+        let auth = format!("Bearer {t}");
+        let new_id = match id {
+            Some(id) => {
+                let res = agent()
+                    .request("PATCH", &format!("https://www.googleapis.com/upload/drive/v3/files/{id}"))
+                    .query("uploadType", "media")
+                    .set("Authorization", &auth)
+                    .set("Content-Type", "application/json; charset=UTF-8")
+                    .send_string(&body);
+                match res {
+                    Ok(_) => id,
+                    Err(ureq::Error::Status(404, _)) => create_sync_file(&auth, &body)?,
+                    Err(e) => return Err(http_err(e)),
+                }
+            }
+            None => create_sync_file(&auth, &body)?,
+        };
+        gs.drive_file.lock().unwrap().insert(a.id.clone(), new_id);
+        Ok(())
+    })?;
+    if r.is_some() {
+        cloud_note(app, true, "");
+    }
+    Ok(())
+}
+
+fn create_sync_file(auth: &str, body: &str) -> Result<String, String> {
+    let b = "klepi_batas_7f3a91";
+    let meta = json!({"name": SYNC_FILE, "parents": ["appDataFolder"], "mimeType": "application/json"});
+    let payload = format!(
+        "--{b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{body}\r\n--{b}--"
+    );
+    let v: Value = agent()
+        .post("https://www.googleapis.com/upload/drive/v3/files")
+        .query("uploadType", "multipart")
+        .query("fields", "id")
+        .set("Authorization", auth)
+        .set("Content-Type", &format!("multipart/related; boundary={b}"))
+        .send_string(&payload)
+        .map_err(http_err)?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    v.get("id").and_then(|x| x.as_str()).map(String::from).ok_or_else(|| "Drive tidak memberi id file".into())
+}
+
+pub fn cloud_set_account(app: &AppHandle, acct_id: String) {
+    let gs = app.state::<GState>();
+    let mut c = gs.conf.lock().unwrap();
+    c.sync_acct = acct_id;
+    c.cloud_error.clear();
+    save_conf(app, &c);
+}
+

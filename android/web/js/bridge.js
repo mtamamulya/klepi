@@ -41,7 +41,7 @@
   /* =================================================================== */
   /*  Google Calendar + Classroom + iCal (port google.rs)                 */
   /* =================================================================== */
-  const SCOPES = 'openid email https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/classroom.courses.readonly https://www.googleapis.com/auth/classroom.coursework.me.readonly';
+  const SCOPES = 'openid email https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/classroom.courses.readonly https://www.googleapis.com/auth/classroom.coursework.me.readonly https://www.googleapis.com/auth/drive.appdata';
   const PALETTE = ['langit', 'ungu', 'lapis', 'pisang', 'pandan', 'gula'];
   const access = {};
   let busy = false;
@@ -89,10 +89,11 @@
     let email = '';
     try { email = JSON.parse(await greq('GET', 'https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${tok.access_token}` } })).email || ''; } catch {}
     const c = gconf();
+    const drive = String(tok.scope || '').includes('drive.appdata');
     c.client_id = clientId; c.client_secret = clientSecret; c.last_error = '';
     let a = c.accounts.find((x) => email && x.email === email);
-    if (a) a.refresh_token = tok.refresh_token;
-    else { a = { id: rand(6), email, refresh_token: tok.refresh_token, calendar: true, classroom: true, excluded: [], courses: [] }; c.accounts.push(a); }
+    if (a) { a.refresh_token = tok.refresh_token; a.drive = drive; }
+    else { a = { id: rand(6), email, refresh_token: tok.refresh_token, calendar: true, classroom: true, excluded: [], courses: [], drive }; c.accounts.push(a); }
     gsave(c);
     access[a.id] = { t: tok.access_token, exp: Date.now() + ((tok.expires_in || 3000) - 60) * 1000 };
     const s = await sync();
@@ -104,6 +105,7 @@
     const t = c.accounts.find((a) => a.id === acctId)?.refresh_token || '';
     c.accounts = c.accounts.filter((a) => a.id !== acctId);
     c.last_error = '';
+    if (c.sync_acct === acctId) c.sync_acct = '';
     gsave(c);
     delete access[acctId];
     if (t) { try { await http('POST', 'https://oauth2.googleapis.com/revoke', FORM, qs({ token: t })); } catch {} }
@@ -417,8 +419,86 @@
       connected: c.accounts.length > 0,
       accounts: c.accounts.map((a) => ({ id: a.id, email: a.email, calendar: a.calendar, classroom: a.classroom, excluded: a.excluded, courses: a.courses })),
       clientId: c.client_id, hasSecret: !!c.client_secret, ics: c.ics, lastSync: c.last_sync, lastError: c.last_error, lastSummary: c.last_summary,
+      cloud: cloudStatus(c),
     };
   }
+
+  /* =================================================================== */
+  /*  Sinkron data HP <-> laptop lewat Google Drive (port cloud_* google.rs) */
+  /* =================================================================== */
+  const SYNC_FILE = 'klepi-sync.json';
+  const driveFile = {};
+  function syncAccount(c) {
+    if (c.sync_acct) { const a = c.accounts.find((x) => x.id === c.sync_acct && x.drive); if (a) return a; }
+    return c.accounts.find((x) => x.drive) || null;
+  }
+  function cloudStatus(c) {
+    const a = syncAccount(c);
+    return { enabled: !!a, acct: a?.id || '', email: a?.email || '', choices: c.accounts.filter((x) => x.drive).map((x) => ({ id: x.id, email: x.email })),
+      last: c.cloud_last || '', error: c.cloud_error || '' };
+  }
+  function driveErr(m) {
+    m = String(m);
+    if (/has not been used|is disabled|SERVICE_DISABLED/.test(m)) return 'Google Drive API belum diaktifkan di proyek Google Cloud kamu. Aktifkan dulu (tombol di bawah), tunggu 1 menit, lalu coba lagi.';
+    if (/insufficient|PERMISSION_DENIED/.test(m)) return `Izin Google Drive belum diberikan. Login ulang akunnya dan centang semua izin. (${m})`;
+    return m;
+  }
+  function cloudNote(ok, err) {
+    const c = gconf();
+    if (ok) { c.cloud_last = nowStamp(); c.cloud_error = ''; } else c.cloud_error = err;
+    gsave(c);
+  }
+  async function findSyncFile(t) {
+    const v = await gget(t, 'https://www.googleapis.com/drive/v3/files', { spaces: 'appDataFolder', q: `name = '${SYNC_FILE}' and trashed = false`,
+      fields: 'files(id)', orderBy: 'modifiedTime desc', pageSize: '10' });
+    return v.files?.[0]?.id || null;
+  }
+  let cloudChain = Promise.resolve();
+  const cloudLock = (f) => { const p = cloudChain.then(f, f); cloudChain = p.catch(() => {}); return p; };
+  async function withCloud(f) {
+    const c = gconf();
+    const a = syncAccount(c);
+    if (!a) return null;
+    try { return await f(a, await accessToken(c, a)); } catch (e) { const m = driveErr(e); cloudNote(false, m); throw m; }
+  }
+  const cloudPull = () => cloudLock(async () => {
+    const r = await withCloud(async (a, t) => {
+      const id = await findSyncFile(t);
+      if (!id) { delete driveFile[a.id]; return { enabled: true, email: a.email, json: null }; }
+      driveFile[a.id] = id;
+      const body = await greq('GET', `https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: `Bearer ${t}` } });
+      return { enabled: true, email: a.email, json: body };
+    });
+    if (!r) return { enabled: false };
+    cloudNote(true, '');
+    return r;
+  });
+  async function createSyncFile(auth, body) {
+    const b = 'klepi_batas_7f3a91';
+    const meta = JSON.stringify({ name: SYNC_FILE, parents: ['appDataFolder'], mimeType: 'application/json' });
+    const payload = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${body}\r\n--${b}--`;
+    const v = JSON.parse(await greq('POST', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',
+      { headers: { Authorization: auth, 'Content-Type': `multipart/related; boundary=${b}` }, body: payload }));
+    if (!v.id) throw 'Drive tidak memberi id file';
+    return v.id;
+  }
+  const cloudPush = (json) => cloudLock(async () => {
+    const r = await withCloud(async (a, t) => {
+      const auth = `Bearer ${t}`;
+      let id = driveFile[a.id] || await findSyncFile(t);
+      if (id) {
+        // HttpURLConnection di Android tidak mengenal PATCH: pakai POST + X-HTTP-Method-Override (didukung Google API)
+        try {
+          await greq('POST', `https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`,
+            { headers: { Authorization: auth, 'Content-Type': 'application/json; charset=UTF-8', 'X-HTTP-Method-Override': 'PATCH' }, body: json });
+        } catch (e) { if (String(e).startsWith('HTTP 404')) id = await createSyncFile(auth, json); else throw e; }
+      } else id = await createSyncFile(auth, json);
+      driveFile[a.id] = id;
+      return true;
+    });
+    if (r) cloudNote(true, '');
+    return null;
+  });
 
   /* =================================================================== */
   /*  GitHub (port github.rs)                                             */
@@ -610,6 +690,9 @@
     google_sync: () => sync(),
     google_disconnect: ({ acctId }) => disconnect(acctId),
     google_set_account: ({ acctId, calendar, classroom, excluded }) => { const c = gconf(); const a = c.accounts.find((x) => x.id === acctId); if (a) Object.assign(a, { calendar, classroom, excluded }); gsave(c); },
+    cloud_pull: () => cloudPull(),
+    cloud_push: ({ json }) => cloudPush(json),
+    cloud_set_account: ({ acctId }) => { const c = gconf(); c.sync_acct = acctId || ''; c.cloud_error = ''; gsave(c); },
     google_set_ics: ({ ics }) => { const c = gconf(); c.ics = (ics || []).map((s) => s.trim()).filter(Boolean); gsave(c); },
     github_status: () => ghstatus(),
     github_set: ({ user, token }) => ghset(user, token),

@@ -1,6 +1,6 @@
 [package]
 name = "klepi"
-version = "1.4.1"
+version = "1.5.0"
 description = "Klepi: planner desktop lucu untuk jadwal, tugas, dan target"
 edition = "2021"
 
