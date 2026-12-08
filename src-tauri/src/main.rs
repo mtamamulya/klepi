@@ -368,8 +368,8 @@ fn google_status(app: AppHandle) -> serde_json::Value {
 }
 
 #[tauri::command]
-async fn google_connect(app: AppHandle, client_id: String, client_secret: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || google::connect(&app, client_id, client_secret))
+async fn google_connect(app: AppHandle, client_id: String, client_secret: String, relogin_acct: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || google::connect(&app, client_id, client_secret, relogin_acct))
         .await
         .map_err(|e| e.to_string())?
 }
