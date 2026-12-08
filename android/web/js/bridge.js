@@ -61,15 +61,28 @@
     if (r.status === 0) throw `Jaringan: ${r.body}`;
     if (r.status >= 400) {
       let msg = r.body;
-      try { const v = JSON.parse(r.body); msg = v?.error?.message || v.error_description || (typeof v.error === 'string' ? v.error : msg); } catch {}
+      try {
+        const v = JSON.parse(r.body); msg = v?.error?.message || v.error_description || (typeof v.error === 'string' ? v.error : msg);
+        if (typeof v.error === 'string' && !msg.includes(v.error)) msg += ` (${v.error})`;
+      } catch {}
       throw `HTTP ${r.status}: ${msg}`;
     }
     return r.body;
   }
   const FORM = { 'Content-Type': 'application/x-www-form-urlencoded' };
 
-  async function connect(clientId, clientSecret) {
+  const RELOGIN_MSG = 'Sesi login Google sudah habis atau aksesnya dicabut. Klik Masuk ulang di Pengaturan.';
+  const tokenRevoked = (m) => /invalid_grant|expired or revoked|Token has been expired/.test(String(m));
+  function markNeedsLogin(acctId, on) {
+    delete access[acctId];
+    const c = gconf(); const a = c.accounts.find((x) => x.id === acctId);
+    if (a && !!a.needs_login !== on) { a.needs_login = on; gsave(c); }
+  }
+
+  // relogin: id akun yang sesinya habis; tokennya diganti tanpa mengubah pilihan kelas/kalendernya
+  async function connect(clientId, clientSecret, relogin) {
     clientId = (clientId || '').trim();
+    const target = relogin ? gconf().accounts.find((x) => x.id === relogin) : null;
     clientSecret = (clientSecret || '').trim() || gconf().client_secret;
     if (!clientId.endsWith('.apps.googleusercontent.com')) throw 'Client ID tidak valid. Bentuknya seperti 12345-abc.apps.googleusercontent.com';
     const verifier = rand(48);
@@ -79,7 +92,8 @@
     if (!(port > 0)) throw 'Tidak bisa menyiapkan login';
     const redirect = `http://127.0.0.1:${port}`;
     const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + qs({ client_id: clientId, redirect_uri: redirect, response_type: 'code', scope: SCOPES,
-      code_challenge: challenge, code_challenge_method: 'S256', state, access_type: 'offline', prompt: 'consent select_account' });
+      code_challenge: challenge, code_challenge_method: 'S256', state, access_type: 'offline', prompt: 'consent select_account',
+      login_hint: target?.email || null });
     const codeP = new Promise((res, rej) => { oauthWait = { res, rej }; });
     N.openUrl(url);
     const code = await codeP;
@@ -88,11 +102,15 @@
     if (!tok.refresh_token) throw 'Google tidak memberi refresh token. Hapus akses Klepi di myaccount.google.com/permissions lalu coba lagi.';
     let email = '';
     try { email = JSON.parse(await greq('GET', 'https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${tok.access_token}` } })).email || ''; } catch {}
+    if (target?.email && email && target.email.toLowerCase() !== email.toLowerCase()) {
+      try { await http('POST', 'https://oauth2.googleapis.com/revoke', FORM, qs({ token: tok.refresh_token })); } catch {}
+      throw `Kamu masuk dengan ${email}, bukan ${target.email}. Ketuk Masuk ulang lagi dan pilih akun ${target.email}.`;
+    }
     const c = gconf();
     const drive = String(tok.scope || '').includes('drive.appdata');
     c.client_id = clientId; c.client_secret = clientSecret; c.last_error = '';
-    let a = c.accounts.find((x) => email && x.email === email);
-    if (a) { a.refresh_token = tok.refresh_token; a.drive = drive; }
+    let a = c.accounts.find((x) => (email && x.email.toLowerCase() === email.toLowerCase()) || (target && x.id === target.id));
+    if (a) { a.refresh_token = tok.refresh_token; a.drive = drive; a.needs_login = false; a.email ||= email; }
     else { a = { id: rand(6), email, refresh_token: tok.refresh_token, calendar: true, classroom: true, excluded: [], courses: [], drive }; c.accounts.push(a); }
     gsave(c);
     access[a.id] = { t: tok.access_token, exp: Date.now() + ((tok.expires_in || 3000) - 60) * 1000 };
@@ -119,7 +137,10 @@
     try {
       tok = JSON.parse(await greq('POST', 'https://oauth2.googleapis.com/token', { headers: FORM, body: qs({
         client_id: c.client_id, client_secret: c.client_secret, refresh_token: a.refresh_token, grant_type: 'refresh_token' }) }));
-    } catch (e) { throw String(e).includes('invalid_grant') ? 'Sesi Google kedaluwarsa. Hapus akun ini lalu tambahkan lagi.' : e; }
+    } catch (e) {
+      if (tokenRevoked(e)) { markNeedsLogin(a.id, true); throw RELOGIN_MSG; }
+      throw e;
+    }
     if (!tok.access_token) throw 'Token kosong';
     access[a.id] = { t: tok.access_token, exp: Date.now() + ((tok.expires_in || 3000) - 60) * 1000 };
     return tok.access_token;
@@ -373,11 +394,17 @@
       let gcal = []; let classroom = [];
       let calFailed = false; let clsFailed = false;
       const courseLists = {}; const emails = {};
-      let nCal = 0; let nCls = 0;
+      let nCal = 0; let nCls = 0; let relogin = 0;
       for (const a of c.accounts) {
         const who = a.email || 'Akun Google';
+        // akun yang perlu login ulang: data lamanya dipertahankan, pesannya tampil di kartu akun
+        if (a.needs_login) { relogin++; calFailed = clsFailed = true; continue; }
         let tok;
-        try { tok = await accessToken(c, a); } catch (e) { errs.push(`${who}: ${e}`); calFailed = clsFailed = true; continue; }
+        try { tok = await accessToken(c, a); } catch (e) {
+          calFailed = clsFailed = true;
+          if (e === RELOGIN_MSG) relogin++; else errs.push(`${who}: ${e}`);
+          continue;
+        }
         if (a.calendar) {
           try {
             const { out, email } = await syncCalendar(tok, a.classroom);
@@ -402,6 +429,7 @@
       if (c.ics.length) parts.push(`${ics.out.length} agenda iCal`);
       errs.push(...ics.errs);
       merge(calFailed ? null : gcal, clsFailed ? null : classroom, ics.out);
+      if (relogin) parts.push(`${relogin} akun perlu masuk ulang`);
       const summary = parts.length ? parts.join(', ') : 'Belum ada yang disinkronkan';
       const cc = gconf();
       cc.accounts.forEach((a) => { if (courseLists[a.id]) a.courses = courseLists[a.id]; if (emails[a.id]) a.email = emails[a.id]; });
@@ -417,7 +445,7 @@
     const c = gconf();
     return {
       connected: c.accounts.length > 0,
-      accounts: c.accounts.map((a) => ({ id: a.id, email: a.email, calendar: a.calendar, classroom: a.classroom, excluded: a.excluded, courses: a.courses })),
+      accounts: c.accounts.map((a) => ({ id: a.id, email: a.email, calendar: a.calendar, classroom: a.classroom, excluded: a.excluded, courses: a.courses, needsLogin: !!a.needs_login })),
       clientId: c.client_id, hasSecret: !!c.client_secret, ics: c.ics, lastSync: c.last_sync, lastError: c.last_error, lastSummary: c.last_summary,
       cloud: cloudStatus(c),
     };
@@ -459,6 +487,7 @@
     const c = gconf();
     const a = syncAccount(c);
     if (!a) return null;
+    if (a.needs_login) { cloudNote(false, RELOGIN_MSG); throw RELOGIN_MSG; }
     try { return await f(a, await accessToken(c, a)); } catch (e) { const m = driveErr(e); cloudNote(false, m); throw m; }
   }
   const cloudPull = () => cloudLock(async () => {
@@ -686,7 +715,7 @@
     set_autostart: () => null,
     export_data: () => N.exportData(`Klepi-cadangan-${isoD(new Date())}.json`, rd('klepi-data.json') || '{}'),
     google_status: () => gstatus(),
-    google_connect: ({ clientId, clientSecret }) => connect(clientId, clientSecret),
+    google_connect: ({ clientId, clientSecret, reloginAcct }) => connect(clientId, clientSecret, reloginAcct),
     google_sync: () => sync(),
     google_disconnect: ({ acctId }) => disconnect(acctId),
     google_set_account: ({ acctId, calendar, classroom, excluded }) => { const c = gconf(); const a = c.accounts.find((x) => x.id === acctId); if (a) Object.assign(a, { calendar, classroom, excluded }); gsave(c); },

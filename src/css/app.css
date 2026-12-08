@@ -384,6 +384,10 @@ main a { color: var(--pandan); font-weight: 700; }
 .gacct-head { display: flex; align-items: center; gap: 8px; color: var(--kelas); }
 .gacct-head b { color: var(--ink); overflow-wrap: anywhere; }
 .gacct-head .sp { flex: 1; }
+.grelogin { background: var(--lapis-soft); border-radius: 14px; padding: 10px 12px; margin: 8px 0 4px; }
+.grelogin p { margin: 0 0 8px; font-size: 13.5px; }
+.grelogin p b { color: var(--lapis); }
+.grelogin .sub { margin: 8px 0 0; }
 .gcourses { display: grid; gap: 4px; padding: 8px 0 4px; }
 .gcourse { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 12px; background: var(--sheet-2); font-weight: 700; cursor: pointer; }
 .gcourse input { width: 18px; height: 18px; accent-color: var(--pandan); }

@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APP "Klepi"
-!define VER "1.5.0"
+!define VER "1.5.1"
 !define EXE "Klepi.exe"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Klepi"
 !define DATADIR "id.klepi.planner"

@@ -910,11 +910,12 @@ function renderSettings() {
         <label class="btn ghost">Impor<input type="file" accept=".json,application/json" data-act="import" hidden></label></div>
       ${S.hasSamples() ? `<div class="srow"><div><b>Hapus isian contoh</b></div><button class="btn danger" data-act="clear-samples">Hapus contoh</button></div>` : ''}
     </section>
-    <p class="sub" style="display:flex;align-items:center;gap:10px">${klepiMini('happy', 28)} Klepi ${MOBILE ? '1.5.0 untuk HP. Data tersimpan di HP-mu sendiri' : '1.5.0. Data tersimpan di komputermu sendiri'}${gstat?.cloud?.enabled ? ', dengan salinan di Google Drive-mu untuk sinkron' : ', tidak dikirim ke mana pun'}.</p>
+    <p class="sub" style="display:flex;align-items:center;gap:10px">${klepiMini('happy', 28)} Klepi ${MOBILE ? '1.5.1 untuk HP. Data tersimpan di HP-mu sendiri' : '1.5.1. Data tersimpan di komputermu sendiri'}${gstat?.cloud?.enabled ? ', dengan salinan di Google Drive-mu untuk sinkron' : ', tidak dikirim ke mana pun'}.</p>
   </div>`;
 }
 
 const DRIVE_API = 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
+const GAUDIENCE = 'https://console.cloud.google.com/auth/audience';
 let cloudBusyUI = false;
 function cloudSection() {
   if (!S.isApp) return '';
@@ -952,7 +953,7 @@ function googleSection() {
       <li>Buka <a href="#" data-open="https://console.cloud.google.com/projectcreate">console.cloud.google.com</a> dengan akun Google yang dipakai untuk Classroom, lalu buat proyek baru bernama <b>Klepi</b>.</li>
       <li>Aktifkan tiga API: <a href="#" data-open="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Google Calendar API</a>, <a href="#" data-open="https://console.cloud.google.com/apis/library/classroom.googleapis.com">Google Classroom API</a>, dan <a href="#" data-open="${DRIVE_API}">Google Drive API</a> (klik <b>Enable</b> di masing-masing). Drive dipakai untuk sinkron HP dan laptop.</li>
       <li>Buka <a href="#" data-open="https://console.cloud.google.com/auth/branding">Google Auth Platform</a>, klik <b>Get started</b>. Isi nama aplikasi Klepi dan email kamu, pilih <b>External</b>, lalu selesaikan.</li>
-      <li>Di menu <a href="#" data-open="https://console.cloud.google.com/auth/audience">Audience</a>, klik <b>Publish app</b> lalu konfirmasi. Ini supaya login tidak kedaluwarsa tiap 7 hari.</li>
+      <li>Di menu <a href="#" data-open="${GAUDIENCE}">Audience</a>, klik <b>Publish app</b> lalu konfirmasi sampai <b>Publishing status</b> tertulis <b>In production</b>. Penting: kalau masih <b>Testing</b>, Google membuat login kedaluwarsa tiap 7 hari dan muncul error "Token has been expired or revoked". Tidak perlu verifikasi Google, cukup status In production.</li>
       <li>Di menu <a href="#" data-open="https://console.cloud.google.com/auth/clients">Clients</a>, klik <b>Create client</b>, pilih jenis <b>Desktop app</b>, beri nama Klepi, lalu <b>Create</b>.</li>
       <li>Salin <b>Client ID</b> dan <b>Client secret</b> yang muncul ke kolom di bawah, lalu klik <b>Hubungkan</b>.${MOBILE ? ' Kalau sudah pernah membuatnya untuk Klepi di laptop, pakai yang sama saja.' : ''}</li>
       <li>Di browser akan muncul peringatan "Google hasn't verified this app". Itu wajar karena aplikasinya buatanmu sendiri: klik <b>Advanced</b>, lalu <b>Go to Klepi</b>, lalu centang semua izin.</li>
@@ -975,6 +976,11 @@ function googleSection() {
       ${g.accounts.map((a) => `<div class="gacct" data-acct="${a.id}">
         <div class="gacct-head">${icon('user', 18)}<b>${esc(a.email || 'Akun Google')}</b><span class="sp"></span>
           <button class="btn danger small" data-act="g-remove" data-acct="${a.id}">Hapus akun</button></div>
+        ${a.needsLogin ? `<div class="grelogin">
+          <p><b>Perlu masuk ulang.</b> Sesi login akun ini sudah habis atau aksesnya dicabut, jadi Klepi belum bisa mengambil agenda dan tugas terbaru. Data lama dan pilihan kelasmu tetap aman.</p>
+          <button class="btn small" data-act="g-relogin" data-acct="${a.id}" ${gbusy ? 'disabled' : ''}>${gbusy === 'relogin' ? 'Menunggu login di browser...' : 'Masuk ulang'}</button>
+          <p class="sub">Kalau ini terjadi tiap sekitar 7 hari, aplikasi Klepi di Google Cloud masih berstatus Testing. Ubah ke In production di menu <a href="#" data-open="${GAUDIENCE}">Audience</a> (klik Publish app), lalu masuk ulang sekali lagi.</p>
+        </div>` : ''}
         <div class="srow"><div><b>Agenda Google Calendar</b><span class="sub">Masuk ke Jadwal dan kalender kecil</span></div>${sw('g-acct-cal', a.calendar, `data-acct="${a.id}"`)}</div>
         <div class="srow"><div><b>Tugas Google Classroom</b><span class="sub">Masuk ke Tugas, lengkap dengan instruksi, materi, dan status pengumpulan</span></div>${sw('g-acct-cls', a.classroom, `data-acct="${a.id}"`)}</div>
         ${a.classroom && a.courses.length ? `<div class="gcourses"><span class="sub">Kelas yang disinkron (hapus centang kelas yang tidak sengaja kamu ikuti):</span>
@@ -1008,7 +1014,12 @@ async function refreshSystemState() {
   if (!S.isApp) return;
   try { widgetState = (await S.call('widget_states')) || {}; autostart = !!(await S.call('get_autostart')); gstat = await S.call('google_status'); } catch (e) { console.error(e); }
   if (page === 'settings') render();
+  // beri tahu sekali per sesi kalau ada akun Google yang perlu masuk ulang
+  const stale = (gstat?.accounts || []).filter((x) => x.needsLogin && !reloginWarned.has(x.id));
+  if (stale.length && page !== 'settings') toast(`${stale.map((x) => x.email || 'Akun Google').join(', ')} perlu masuk ulang. Buka Pengaturan.`);
+  stale.forEach((x) => reloginWarned.add(x.id));
 }
+const reloginWarned = new Set();
 
 /* ---------------- Dialog form ---------------- */
 function openForm({ title, body, onSave, onDelete }) {
@@ -1305,6 +1316,14 @@ document.addEventListener('click', async (e) => {
       gbusy = 'connect'; render(); toast('Lanjutkan login di browser, pilih akun yang benar');
       try { const r = await S.call('google_connect', { clientId: id, clientSecret: sec }); toast(`Tersambung! ${r}`); S.scheduleCloud(300); }
       catch (err) { toast('Belum tersambung, lihat pesan di Pengaturan'); gstat.lastError = String(err); }
+      gbusy = ''; await refreshSystemState(); render(); break;
+    }
+    case 'g-relogin': {
+      const a = gstat.accounts.find((x) => x.id === el.dataset.acct);
+      if (!a || !gstat.clientId) { toast('Client ID belum tersimpan, isi lagi di panduan Google Cloud'); break; }
+      gbusy = 'relogin'; render(); toast(`Lanjutkan login di browser, pilih ${a.email || 'akun yang sama'}`);
+      try { await S.call('google_connect', { clientId: gstat.clientId, clientSecret: '', reloginAcct: a.id }); toast(`${a.email || 'Akun'} tersambung lagi`); S.scheduleCloud(300); }
+      catch (err) { toast('Belum berhasil masuk ulang, lihat pesan di Pengaturan'); gstat.lastError = String(err); }
       gbusy = ''; await refreshSystemState(); render(); break;
     }
     case 'cloud-sync':

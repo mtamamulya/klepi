@@ -54,6 +54,9 @@ pub struct Acct {
     /// izin Google Drive (appdata) sudah diberikan saat login
     #[serde(default)]
     pub drive: bool,
+    /// refresh token ditolak Google (kedaluwarsa/dicabut): perlu login ulang
+    #[serde(default)]
+    pub needs_login: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -136,10 +139,34 @@ fn http_err(e: ureq::Error) -> String {
                         .or_else(|| v.get("error"))
                         .and_then(|m| m.as_str().map(String::from))
                 })
-                .unwrap_or(body);
-            format!("HTTP {code}: {msg}")
+                .unwrap_or_else(|| body.clone());
+            // endpoint OAuth memberi kode singkat di "error" (mis. invalid_grant): sertakan supaya bisa dikenali
+            let kind = serde_json::from_str::<Value>(&body).ok().and_then(|v| v.get("error").and_then(|e| e.as_str()).map(String::from));
+            match kind {
+                Some(k) if !msg.contains(&k) => format!("HTTP {code}: {msg} ({k})"),
+                _ => format!("HTTP {code}: {msg}"),
+            }
         }
         other => format!("Jaringan: {other}"),
+    }
+}
+
+/// Pesan saat refresh token sudah tidak berlaku. Dikenali UI lewat bidang needsLogin, bukan teks ini.
+pub const RELOGIN_MSG: &str = "Sesi login Google sudah habis atau aksesnya dicabut. Klik Masuk ulang di Pengaturan.";
+
+fn token_revoked(m: &str) -> bool {
+    m.contains("invalid_grant") || m.contains("expired or revoked") || m.contains("Token has been expired")
+}
+
+fn mark_needs_login(app: &AppHandle, acct_id: &str, on: bool) {
+    let gs = app.state::<GState>();
+    gs.access.lock().unwrap().remove(acct_id);
+    let mut c = gs.conf.lock().unwrap();
+    if let Some(a) = c.accounts.iter_mut().find(|a| a.id == acct_id) {
+        if a.needs_login != on {
+            a.needs_login = on;
+            save_conf(app, &c);
+        }
     }
 }
 
@@ -189,8 +216,12 @@ const PAGE_OK: &str = "<!doctype html><meta charset=utf-8><title>Klepi</title><b
 const PAGE_FAIL: &str = "<!doctype html><meta charset=utf-8><title>Klepi</title><body style=\"font-family:system-ui;background:#FCE1E8;color:#1E3D2B;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h1>Belum berhasil</h1><p>Izin tidak diberikan. Kembali ke Klepi dan coba lagi.</p></div>";
 
 /// Membuka browser untuk login Google, menunggu kode, lalu menukarnya dengan token.
-pub fn connect(app: &AppHandle, client_id: String, client_secret: String) -> Result<String, String> {
+/// `relogin`: id akun yang sesinya habis; tokennya diganti tanpa mengubah pilihan kelas/kalendernya.
+pub fn connect(app: &AppHandle, client_id: String, client_secret: String, relogin: Option<String>) -> Result<String, String> {
     let client_id = client_id.trim().to_string();
+    let target = relogin.filter(|s| !s.is_empty()).and_then(|id| {
+        app.state::<GState>().conf.lock().unwrap().accounts.iter().find(|a| a.id == id).map(|a| (a.id.clone(), a.email.clone()))
+    });
     let mut client_secret = client_secret.trim().to_string();
     if client_secret.is_empty() {
         client_secret = app.state::<GState>().conf.lock().unwrap().client_secret.clone();
@@ -204,10 +235,13 @@ pub fn connect(app: &AppHandle, client_id: String, client_secret: String) -> Res
     let verifier = rand_str(48);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = rand_str(12);
-    let url = format!(
+    let mut url = format!(
         "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent%20select_account",
         enc(&client_id), enc(&redirect), enc(SCOPES), challenge, state
     );
+    if let Some((_, em)) = target.as_ref().filter(|t| !t.1.is_empty()) {
+        url.push_str(&format!("&login_hint={}", enc(em)));
+    }
     open::that_detached(&url).map_err(|e| format!("Tidak bisa membuka browser: {e}"))?;
 
     // tunggu maksimal 5 menit
@@ -277,16 +311,28 @@ pub fn connect(app: &AppHandle, client_id: String, client_secret: String) -> Res
         .and_then(|r| r.into_json::<Value>().ok())
         .and_then(|v| v.get("email").and_then(|e| e.as_str()).map(String::from))
         .unwrap_or_default();
+    if let Some((_, want)) = target.as_ref() {
+        if !want.is_empty() && !email.is_empty() && !want.eq_ignore_ascii_case(&email) {
+            let _ = agent().post("https://oauth2.googleapis.com/revoke").send_form(&[("token", refresh.as_str())]);
+            return Err(format!("Kamu masuk dengan {email}, bukan {want}. Klik Masuk ulang lagi dan pilih akun {want}."));
+        }
+    }
     let gs = app.state::<GState>();
     let acct_id = {
         let mut c = gs.conf.lock().unwrap();
         c.client_id = client_id;
         c.client_secret = client_secret;
         c.last_error.clear();
-        let id = match c.accounts.iter_mut().find(|a| !email.is_empty() && a.email == email) {
+        let tid = target.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+        let id = match c.accounts.iter_mut().find(|a| (!email.is_empty() && a.email.eq_ignore_ascii_case(&email)) || (!tid.is_empty() && a.id == tid)) {
             Some(a) => {
+                // kelas yang dipilih, saklar Calendar/Classroom, dll. tetap
                 a.refresh_token = refresh;
                 a.drive = drive;
+                a.needs_login = false;
+                if a.email.is_empty() {
+                    a.email = email.clone();
+                }
                 a.id.clone()
             }
             None => {
@@ -341,8 +387,9 @@ fn access_token(app: &AppHandle, acct: &Acct) -> Result<String, String> {
         ])
         .map_err(|e| {
             let m = http_err(e);
-            if m.contains("invalid_grant") {
-                "Sesi Google kedaluwarsa. Hapus akun ini lalu tambahkan lagi.".to_string()
+            if token_revoked(&m) {
+                mark_needs_login(app, &acct.id, true);
+                RELOGIN_MSG.to_string()
             } else {
                 m
             }
@@ -827,11 +874,25 @@ pub fn sync(app: &AppHandle) -> Result<String, String> {
     let mut course_lists: HashMap<String, Vec<Course>> = HashMap::new();
     let mut emails: HashMap<String, String> = HashMap::new();
     let (mut n_cal, mut n_cls) = (0, 0);
+    let mut relogin = 0;
 
     for a in &c.accounts {
         let who = if a.email.is_empty() { "Akun Google".to_string() } else { a.email.clone() };
+        // akun yang perlu login ulang: data lamanya dipertahankan, pesannya tampil di kartu akun
+        if a.needs_login {
+            relogin += 1;
+            cal_failed = true;
+            cls_failed = true;
+            continue;
+        }
         let tok = match access_token(app, a) {
             Ok(t) => t,
+            Err(e) if e == RELOGIN_MSG => {
+                relogin += 1;
+                cal_failed = true;
+                cls_failed = true;
+                continue;
+            }
             Err(e) => {
                 errs.push(format!("{who}: {e}"));
                 cal_failed = true;
@@ -891,6 +952,9 @@ pub fn sync(app: &AppHandle) -> Result<String, String> {
     // kalau satu akun gagal, jangan hapus data lama dari sumber itu
     merge(app, if cal_failed { None } else { Some(gcal) }, if cls_failed { None } else { Some(classroom) }, Some(ics))?;
 
+    if relogin > 0 {
+        parts.push(format!("{relogin} akun perlu masuk ulang"));
+    }
     let summary = if parts.is_empty() { "Belum ada yang disinkronkan".to_string() } else { parts.join(", ") };
     {
         let mut cc = gs.conf.lock().unwrap();
@@ -941,7 +1005,7 @@ pub fn set_ics(app: &AppHandle, ics: Vec<String>) {
 pub fn status(app: &AppHandle) -> Value {
     let c = app.state::<GState>().conf.lock().unwrap().clone();
     let accounts: Vec<Value> = c.accounts.iter().map(|a| json!({
-        "id": a.id, "email": a.email, "calendar": a.calendar, "classroom": a.classroom, "excluded": a.excluded,
+        "id": a.id, "email": a.email, "calendar": a.calendar, "classroom": a.classroom, "excluded": a.excluded, "needsLogin": a.needs_login,
         "courses": a.courses.iter().map(|x| json!({"id": x.id, "name": x.name, "section": x.section})).collect::<Vec<_>>(),
     })).collect();
     json!({
@@ -1010,6 +1074,10 @@ fn find_sync_file(token: &str) -> Result<Option<String>, String> {
 fn with_cloud<T>(app: &AppHandle, f: impl FnOnce(&Acct, &str) -> Result<T, String>) -> Result<Option<T>, String> {
     let c = app.state::<GState>().conf.lock().unwrap().clone();
     let Some(a) = sync_account(&c) else { return Ok(None) };
+    if a.needs_login {
+        cloud_note(app, false, RELOGIN_MSG);
+        return Err(RELOGIN_MSG.to_string());
+    }
     let r = access_token(app, &a).and_then(|t| f(&a, &t)).map_err(drive_err);
     if let Err(e) = &r {
         cloud_note(app, false, e);
